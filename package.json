@@ -11,6 +11,7 @@
     "test": "node --test --experimental-strip-types src/lib/*.test.ts scripts/*.test.mjs",
     "test:supabase:v09": "node scripts/test-v09-supabase.mjs",
     "test:supabase:v093": "node scripts/test-v093-supabase.mjs",
+    "test:supabase:v0942": "node scripts/test-v0942-supabase.mjs",
     "preview": "vite preview --host 0.0.0.0",
     "typecheck": "tsc --noEmit"
   },

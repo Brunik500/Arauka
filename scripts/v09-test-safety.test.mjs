@@ -14,3 +14,6 @@ test('bloquea una confirmación que no nombra arauka-staging',()=>assert.throws(
 test('bloquea una clave pública secreta',()=>assert.throws(()=>validateRemoteTestEnvironment({...valid,SUPABASE_TEST_ANON_KEY:'sb_secret_error'}),/clave pública/))
 test('bloquea una clave administrativa publicable',()=>assert.throws(()=>validateRemoteTestEnvironment({...valid,SUPABASE_TEST_SERVICE_ROLE_KEY:'sb_publishable_error'}),/clave administrativa/))
 test('bloquea espacios o saltos de línea en claves',()=>assert.throws(()=>validateRemoteTestEnvironment({...valid,SUPABASE_TEST_SERVICE_ROLE_KEY:'sb_secret_error\n'}),/espacios o saltos/))
+test('permite fijar una referencia de Staging concreta',()=>assert.equal(validateRemoteTestEnvironment(valid,{requiredProjectRef:ref,forbiddenProjectRef:production}).expectedRef,ref))
+test('bloquea una referencia distinta del Staging fijado',()=>assert.throws(()=>validateRemoteTestEnvironment(valid,{requiredProjectRef:'stagingautorizado',forbiddenProjectRef:production}),/Staging autorizado/))
+test('bloquea si la referencia declarada de producción no es la conocida',()=>assert.throws(()=>validateRemoteTestEnvironment(valid,{requiredProjectRef:ref,forbiddenProjectRef:'produccionconocida'}),/produccion no coincide/))
