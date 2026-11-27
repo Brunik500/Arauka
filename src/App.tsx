@@ -15,6 +15,16 @@ import {filterPublicProviders, parsePublicProviderRows, presentPublicProvider} f
 type Store = { profiles: Profile[]; jobs: Job[]; interests: Interest[]; reviews: Review[]; portfolio: Portfolio[]; verifications: Verification[] }
 type Screen = Page | 'profesional' | 'detalle' | 'solicitar'
 type NotificationItem = { id:string; recipient_id:string; job_id:string|null; kind:string; title:string; body:string; read_at:string|null; created_at:string }
+type DirectRequestStatus='pending_response'|'provider_accepted'|'rejected'|'agreement_confirmed'|'cancelled'
+type DirectRequest={
+  id:string;client_id:string;provider_id:string;request_type:string;description:string;
+  category:string;locality:string;status:DirectRequestStatus;created_at:string;updated_at:string
+}
+const directStatusLabel:Record<DirectRequestStatus,string>={
+  pending_response:'Esperando respuesta del prestador',provider_accepted:'Aceptada · falta confirmación del cliente',
+  rejected:'Rechazada',agreement_confirmed:'Acuerdo confirmado',cancelled:'Cancelada'
+}
+
 const allowedScreens:Screen[]=['inicio','buscar','publicar','trabajos','cuenta','detalle','profesional','solicitar']
 const hasExperienceRoute=()=>/^#\/(cliente|maestro|empresa)(?:\/|$)/.test(location.hash)
 function parseRoute(){
@@ -85,6 +95,10 @@ export default function App(){
   const [directRequestKey,setDirectRequestKey]=useState(()=>crypto.randomUUID())
   const [directRequestSentId,setDirectRequestSentId]=useState<string|null>(null)
   const [directRequestError,setDirectRequestError]=useState('')
+  const [directRequests,setDirectRequests]=useState<DirectRequest[]>([])
+  const [directInboxLoading,setDirectInboxLoading]=useState(false)
+  const [directInboxError,setDirectInboxError]=useState('')
+
   const [editJobForm,setEditJobForm]=useState(emptyForm)
   const [editingJobId,setEditingJobId]=useState<string|null>(null)
   const [jobError,setJobError]=useState('')
@@ -163,6 +177,7 @@ export default function App(){
   const requireUser=()=>{if(!signedIn){requestAuth('registro');return false} return true}
   const clearUserState=()=>{
     setStore(initialDemo);setExperiences([]);setNotifications([]);setEmailEnabled(false);setMyPhone('');setContactResult(null)
+    setDirectRequests([]);setDirectInboxError('');setDirectInboxLoading(false)
     setSelectedJob(null);setSelectedPro(null);setEditingJobId(null);setJobError('');setDirectRequestSentId(null);setDirectRequestError('');setAuthFields({name:'',email:'',password:''})
   }
   const resetToExperienceSelector=()=>{
@@ -241,6 +256,58 @@ export default function App(){
     window.addEventListener('focus',onFocus)
     return ()=>{alive=false;clearInterval(interval);window.removeEventListener('focus',onFocus)}
   },[userId])
+  const fetchDirectRequests=useCallback(async():Promise<DirectRequest[]>=>{
+    if(!supabase||!configured||!isStaging) return []
+    // RLS limita la lectura a client_id/provider_id = auth.uid(). No usamos service_role.
+    const {data,error}=await supabase.from('direct_service_requests')
+      .select('id,client_id,provider_id,request_type,description,category,locality,status,created_at,updated_at')
+      .order('created_at',{ascending:false}).limit(100)
+    if(error)throw error
+    return (data??[]) as DirectRequest[]
+  },[])
+  useEffect(()=>{
+    if(!userId||!configured||!isStaging||screen!=='trabajos'){
+      setDirectRequests([]);setDirectInboxError('');setDirectInboxLoading(false);return
+    }
+    let active=true
+    setDirectInboxLoading(true);setDirectInboxError('')
+    void fetchDirectRequests().then(items=>{
+      if(active)setDirectRequests(items)
+    }).catch(cause=>{
+      if(active){setDirectRequests([]);setDirectInboxError(cause instanceof Error?cause.message:String(cause))}
+    }).finally(()=>{if(active)setDirectInboxLoading(false)})
+    return ()=>{active=false}
+  },[userId,screen,fetchDirectRequests])
+  async function reloadDirectInbox(){
+    if(!userId||!isStaging||!configured||busy||directInboxLoading)return
+    setDirectInboxLoading(true);setDirectInboxError('')
+    try{setDirectRequests(await fetchDirectRequests())}
+    catch(cause){setDirectInboxError(cause instanceof Error?cause.message:String(cause))}
+    finally{setDirectInboxLoading(false)}
+  }
+  async function actOnDirectRequest(request:DirectRequest,decision:'accept'|'reject'|'confirm'){
+    if(!supabase||!isStaging||!configured||!userId||busy||directInboxLoading)return
+    const asProvider=request.provider_id===userId
+    const asClient=request.client_id===userId
+    if(decision==='confirm'?(!asClient||request.status!=='provider_accepted'):
+      (!asProvider||request.status!=='pending_response')){
+      setDirectInboxError('La solicitud ya no permite esta acción. Actualiza la bandeja.');return
+    }
+    setBusy(true);setDirectInboxError('')
+    try{
+      const result=decision==='confirm'
+        ?await supabase.rpc('confirm_direct_service_agreement',{p_request_id:request.id})
+        :await supabase.rpc('respond_to_direct_service_request',{
+          p_request_id:request.id,p_decision:decision
+        })
+      if(result.error)throw result.error
+      setDirectRequests(await fetchDirectRequests())
+      notify(decision==='accept'?'Solicitud aceptada. Falta la confirmación del cliente.':
+        decision==='reject'?'Solicitud rechazada.':'Acuerdo confirmado. Los datos de contacto siguen privados.')
+    }catch(cause){setDirectInboxError(`No se pudo procesar la solicitud: ${cause instanceof Error?cause.message:String(cause)}`)}
+    finally{setBusy(false)}
+  }
+
   async function readNotification(n:NotificationItem){
     if(supabase&&!n.read_at){const {error}=await supabase.from('notifications').update({read_at:new Date().toISOString()}).eq('id',n.id);if(error){warn(error.message);return}setNotifications(prev=>prev.map(x=>x.id===n.id?{...x,read_at:new Date().toISOString()}:x))}
     if(n.job_id){goRoute('detalle',notificationExperience(n)??mode,n.job_id,null)}
@@ -590,7 +657,46 @@ export default function App(){
     </section>
   }
   function renderPublish(){return <section className="page narrow"><div className="page-heading"><span className="eyebrow">SOLICITUD DE SERVICIO</span><h1>Publica un trabajo</h1><p>Cuéntanos qué necesitas. Los maestros de tu zona podrán manifestar interés.</p></div><form className="form-card" noValidate onSubmit={postJob}><div className="form-grid"><label className="field">Tipo de servicio<select value={jobForm.category} onChange={e=>setJobForm({...jobForm,category:e.target.value})}><option value="">Seleccionar oficio</option>{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></label><label className="field">Localidad<select value={jobForm.locality} onChange={e=>setJobForm({...jobForm,locality:e.target.value})}>{LOCALITIES.map(c=><option key={c}>{c}</option>)}</select></label></div><label className="field">¿Qué necesitas hacer?<input value={jobForm.title} onChange={e=>setJobForm({...jobForm,title:e.target.value})} placeholder="Ej.: Reparar un portón de corredera"/></label><label className="field">Describe tu trabajo<textarea rows={5} value={jobForm.description} onChange={e=>setJobForm({...jobForm,description:e.target.value})} placeholder="Explica el trabajo, medidas aproximadas y detalles importantes..."/></label><div className="notice"><LockKeyhole size={18}/><span>No incluyas tu teléfono, correo ni dirección exacta. El contacto se habilita únicamente con aceptación de ambas partes.</span></div>{jobError&&<p role="alert" className="form-error">{jobError}</p>}<button className="btn btn-primary btn-full" type="submit" disabled={busy}><Plus size={18}/>{busy?'Publicando...':configured?'Publicar trabajo gratis':'Publicar solicitud de prueba'}</button><p className="form-small">{configured?'Tu publicación se guarda en Supabase.':'Demostración: tu solicitud se guarda solo en este navegador.'}</p></form></section>}
-  function renderJobs(){if(mode==='cliente')return <section className="page"><div className="page-heading split"><div><span className="eyebrow">TU ACTIVIDAD</span><h1>Mis trabajos</h1><p>Revisa solicitudes, interesados y estados de tus trabajos.</p></div><button className="btn btn-primary" onClick={()=>navigate('publicar')}><Plus size={18}/> Publicar trabajo</button></div>{!signedIn?<div className="empty"><LockKeyhole size={32}/><h3>Ingresa para ver tus solicitudes</h3><button className="btn btn-primary" onClick={()=>requestAuth()}>Crear cuenta gratuita</button></div>:<div className="cards-grid">{myJobs.map(j=>jobCard(j))}</div>}{signedIn&&!myJobs.length&&<div className="empty"><BriefcaseBusiness size={34}/><h3>Todavía no publicas trabajos</h3><p>Tu primera publicación es gratis.</p><button className="btn btn-primary" onClick={()=>navigate('publicar')}>Crear solicitud</button></div>}</section>
+  function renderDirectInbox(side:'client'|'provider'){
+    if(!configured||!isStaging)return null
+    const mine=directRequests.filter(item=>side==='client'?item.client_id===userId:item.provider_id===userId)
+    const heading=side==='client'?'Solicitudes privadas enviadas':'Solicitudes privadas recibidas'
+    return <section className="section" aria-label={heading}>
+      <div className="section-heading compact"><div><span className="eyebrow">SOLICITUDES DIRIGIDAS</span><h2>{heading}</h2></div>
+        <button className="btn btn-soft btn-sm" type="button" disabled={busy||directInboxLoading||!userId} onClick={()=>void reloadDirectInbox()}>Actualizar</button>
+      </div>
+      {!userId?<p className="muted">Ingresa con tu cuenta para ver tus solicitudes privadas.</p>:
+       directInboxLoading?<p className="muted" role="status">Cargando solicitudes privadas...</p>:
+       directInboxError?<div className="notice" role="alert">No se pudo actualizar la bandeja: {directInboxError}</div>:
+       !mine.length?<p className="muted">{side==='client'?'Todavía no has enviado solicitudes privadas.':'No tienes solicitudes privadas recibidas.'}</p>:
+       <div className="cards-grid">{mine.map(request=>{
+         const otherName=side==='client'
+           ?publicProviders.find(provider=>provider.id===request.provider_id)?.publicName??getPublicProfessionalName(data.profiles.find(p=>p.id===request.provider_id))
+           :getAccountName(data.profiles.find(p=>p.id===request.client_id))
+         const canRespond=side==='provider'&&request.status==='pending_response'
+         const canConfirm=side==='client'&&request.status==='provider_accepted'
+         return <article className="job-card" key={request.id}>
+           <div className="job-header"><span className="tag">{request.category}</span><span className="muted tiny">{formatDate(request.created_at)}</span></div>
+           <h3>{request.request_type}</h3>
+           <p><strong>{side==='client'?'Para':'De'}:</strong> {otherName}</p>
+           <p className="muted"><MapPin size={14}/> {request.locality}</p>
+           <p className="detail-desc">{request.description}</p>
+           <p className="muted"><strong>Estado:</strong> {directStatusLabel[request.status]??request.status}</p>
+           {canRespond&&<div className="edit-actions">
+             <button type="button" className="btn btn-primary btn-sm" disabled={busy||directInboxLoading} onClick={()=>void actOnDirectRequest(request,'accept')}><Check size={16}/> Aceptar</button>
+             <button type="button" className="btn btn-soft btn-sm" disabled={busy||directInboxLoading} onClick={()=>void actOnDirectRequest(request,'reject')}>Rechazar</button>
+           </div>}
+           {canConfirm&&<button type="button" className="btn btn-primary btn-sm" disabled={busy||directInboxLoading} onClick={()=>void actOnDirectRequest(request,'confirm')}><HeartHandshake size={16}/> Confirmar acuerdo</button>}
+           {request.status==='agreement_confirmed'&&<p className="notice"><LockKeyhole size={16}/> Acuerdo confirmado. Los contactos siguen protegidos hasta que ambos autoricen compartirlos.</p>}
+           <small className="muted tiny">Solicitud: {request.id}</small>
+         </article>
+       })}</div>}
+    </section>
+  }
+  function renderJobs(){return <>{mode==='cliente'?renderDirectInbox('client'):
+    mode==='empresa'?<>{renderDirectInbox('provider')}{renderDirectInbox('client')}</>:renderDirectInbox('provider')}
+    {renderLegacyJobs()}</>}
+  function renderLegacyJobs(){if(mode==='cliente')return <section className="page"><div className="page-heading split"><div><span className="eyebrow">TU ACTIVIDAD</span><h1>Mis trabajos</h1><p>Revisa solicitudes, interesados y estados de tus trabajos.</p></div><button className="btn btn-primary" onClick={()=>navigate('publicar')}><Plus size={18}/> Publicar trabajo</button></div>{!signedIn?<div className="empty"><LockKeyhole size={32}/><h3>Ingresa para ver tus solicitudes</h3><button className="btn btn-primary" onClick={()=>requestAuth()}>Crear cuenta gratuita</button></div>:<div className="cards-grid">{myJobs.map(j=>jobCard(j))}</div>}{signedIn&&!myJobs.length&&<div className="empty"><BriefcaseBusiness size={34}/><h3>Todavía no publicas trabajos</h3><p>Tu primera publicación es gratis.</p><button className="btn btn-primary" onClick={()=>navigate('publicar')}>Crear solicitud</button></div>}</section>
     return <section className="page"><div className="page-heading"><span className="eyebrow">PANEL DEL MAESTRO</span><h1>Oportunidades cerca de ti</h1><p>Explora solicitudes que coinciden con tus oficios y zonas de cobertura.</p></div>{!signedIn?<div className="empty"><LockKeyhole size={32}/><h3>Crea tu cuenta para responder a solicitudes</h3><button className="btn btn-primary" onClick={()=>requestAuth()}>Registrarme gratis</button></div>:!isPro?<div className="empty"><Hammer size={34}/><h3>Activa tu perfil profesional</h3><p>Es gratuito. Después selecciona tus oficios y localidades.</p><button className="btn btn-primary" onClick={activatePro}>Activar perfil de maestro</button></div>:<><div className="mini-metrics"><div><strong>{openOpportunities.length}</strong><span>Oportunidades</span></div><div><strong>{myInterests.length}</strong><span>Respuestas enviadas</span></div><div><strong>{myInterests.filter(i=>data.jobs.some(j=>j.id===i.job_id&&j.selected_pro_id===currentId)).length}</strong><span>Seleccionado</span></div></div><div className="section-heading compact"><h2>Solicitudes para ti</h2><span className="muted tiny">Según tus oficios y zonas</span></div><div className="cards-grid">{openOpportunities.map(j=>jobCard(j,true))}</div>{!openOpportunities.length&&<div className="empty"><Bell size={32}/><h3>No hay solicitudes nuevas por ahora</h3><p>Revisa tus oficios y zonas de cobertura en Mi perfil.</p><button className="btn btn-soft" onClick={()=>navigate('cuenta')}>Editar perfil</button></div>}<div className="section-heading compact"><h2>Mis postulaciones</h2></div><div className="cards-grid">{myInterests.map(i=>data.jobs.find(j=>j.id===i.job_id)).filter((j):j is Job=>Boolean(j)).map(j=>jobCard(j,true))}</div>{!myInterests.length&&<p className="muted">Aún no has manifestado interés en trabajos.</p>}</>}</section>}
   function renderJobDetail(){if(!job)return <div className="empty">Solicitud no encontrada.</div>;const mine=job.client_id===currentId;const editable=mine&&job.status==='open'&&!job.selected_pro_id;const editing=editable&&editingJobId===job.id;const myInterest=data.interests.find(i=>i.job_id===job.id&&i.pro_id===currentId);const interested=data.interests.filter(i=>i.job_id===job.id);const selectedInterest=interested.find(i=>i.pro_id===job.selected_pro_id);const selectedPerson=data.profiles.find(p=>p.id===job.selected_pro_id);const contactAuthorized=Boolean(job.selected_pro_id&&job.client_contact_consent&&selectedInterest?.pro_contact_consent);const participant=mine || job.selected_pro_id===currentId;const reviewed=data.reviews.some(r=>r.job_id===job.id);return <section className="page narrow"><button className="back" onClick={()=>navigate('trabajos')}><ArrowLeft size={17}/> Volver a trabajos</button><div className="detail-card">{editing?<form noValidate onSubmit={e=>saveJob(e,job)}><div className="job-header"><h2>Editar solicitud</h2><span className={`status status-${job.status}`}>{statusName(job.status)}</span></div><div className="form-grid"><label className="field">Tipo de servicio<select value={editJobForm.category} onChange={e=>setEditJobForm({...editJobForm,category:e.target.value})}><option value="">Seleccionar oficio</option>{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></label><label className="field">Localidad<select value={editJobForm.locality} onChange={e=>setEditJobForm({...editJobForm,locality:e.target.value})}>{LOCALITIES.map(c=><option key={c}>{c}</option>)}</select></label></div><label className="field">Título<input value={editJobForm.title} onChange={e=>setEditJobForm({...editJobForm,title:e.target.value})}/></label><label className="field">Descripción<textarea rows={5} value={editJobForm.description} onChange={e=>setEditJobForm({...editJobForm,description:e.target.value})}/></label>{jobError&&<p role="alert" className="form-error">{jobError}</p>}<div className="edit-actions"><button className="btn btn-primary" type="submit" disabled={busy}>{busy?'Guardando...':'Guardar'}</button><button className="btn btn-soft" type="button" onClick={cancelEditingJob} disabled={busy}>Cancelar</button></div></form>:<><div className="job-header"><span className="tag">{job.category}</span><span className={`status status-${job.status}`}>{statusName(job.status)}</span></div><h1>{job.title}</h1><div className="job-foot top-meta"><span><MapPin size={15}/>{job.locality}</span><span><Clock3 size={15}/>{formatDate(job.created_at)}</span></div><p className="detail-desc">{job.description}</p>{editable&&<button className="btn btn-soft btn-sm" onClick={()=>startEditingJob(job)}>Editar solicitud</button>}</>}<div className="divider"/>
     {mine?<><h2>Profesionales interesados ({interested.length})</h2>{!interested.length&&<div className="subtle-box">Todavía no hay respuestas. Cuando un maestro manifieste interés, aparecerá aquí.</div>}{interested.map(i=>{const p=data.profiles.find(x=>x.id===i.pro_id);return <div className="interest" key={i.id}><div><strong>{getName(p)}</strong><p>{i.note}</p><small>{p?.categories.join(' · ')}</small></div><div className="interest-actions"><button className="btn btn-soft btn-sm" onClick={()=>{goRoute('profesional',mode,null,i.pro_id)}}>Ver perfil</button>{job.status==='open'&&<button className="btn btn-primary btn-sm" disabled={busy} onClick={()=>selectProfessional(job,i)}>Elegir profesional</button>}{job.selected_pro_id===i.pro_id&&<span className="tag selected"><Check size={14}/> Seleccionado</span>}</div></div>})}</>:<><h2>Responder a esta oportunidad</h2>{myInterest?<div className="notice friendly"><CheckCircle2 size={21}/> Ya enviaste tu interés. {job.selected_pro_id===currentId?'¡El cliente te seleccionó!':'Espera la decisión del cliente.'}</div>:job.status==='open'?<><label className="field">Tu mensaje al cliente<textarea rows={3} value={interestNote} onChange={e=>setInterestNote(e.target.value)}/></label><button className="btn btn-primary" onClick={()=>interestInJob(job)} disabled={busy}>Me interesa este trabajo <ArrowRight size={16}/></button></>:<p className="muted">Este trabajo ya no acepta nuevos interesados.</p>}</>}
