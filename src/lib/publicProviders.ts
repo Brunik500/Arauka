@@ -1,4 +1,5 @@
 import type {Portfolio, PublicProvider, PublicProviderKind, PublicProviderRpcRow, Review} from './types'
+import {categoryKey} from './categories.ts'
 
 export type PublicProviderSource = {
   row:PublicProviderRpcRow
@@ -53,8 +54,9 @@ export function publicProviderEmptyPresentation(kind:PublicProviderKind){
 }
 
 export function filterPublicProviders(providers:readonly PublicProvider[],query:string,service:string,locality:string){
-  const normalized=query.trim().toLocaleLowerCase('es-CL')
-  return providers.filter(provider=>(!service||provider.services.includes(service))&&
+  const normalized=query.trim().normalize('NFKC').toLocaleLowerCase('es-CL')
+  const serviceKey=categoryKey(service)
+  return providers.filter(provider=>(!serviceKey||provider.services.some(item=>categoryKey(item)===serviceKey))&&
     (!locality||provider.serviceAreas.includes(locality))&&
-    (!normalized||[provider.publicName,provider.description,...provider.services,...provider.serviceAreas].join(' ').toLocaleLowerCase('es-CL').includes(normalized)))
+    (!normalized||[provider.publicName,provider.description,...provider.services,...provider.serviceAreas].join(' ').normalize('NFKC').toLocaleLowerCase('es-CL').includes(normalized)))
 }

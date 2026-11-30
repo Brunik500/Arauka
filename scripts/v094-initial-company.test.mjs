@@ -56,7 +56,15 @@ test('todas las entradas de registro capturan la intención visible antes de sig
   assert.match(app,/function chooseExperience\(role:Mode,choice:RegistrationChoice='client'\)\{goRoute\('inicio',role,null,null\);requestAuth\('registro',choice\)\}/)
   assert.match(app,/const requestAuth=\(kind:AuthKind='registro',choice\?:RegistrationChoice\)=>\{[^\n]*choice\?\?registrationChoiceForMode\(mode,current\)/)
   assert.match(app,/if\(kind==='registro'\)setRegistrationChoice\(current=>registrationChoiceForMode\(mode,current\)\)/)
-  assert.doesNotMatch(app,/auth\.updateUser|user_metadata\s*:/)
+  // El restablecimiento de contrasena vive en una funcion separada.
+  // Comprobar solo la rama de registro, no todo el flujo de Auth.
+  const registrationStart=app.indexOf("}else if(authKind==='registro'){",app.indexOf('async function authenticate('))
+  const registrationEnd=app.indexOf('} else {',registrationStart)
+  assert.ok(registrationStart>=0&&registrationEnd>registrationStart,'No se pudo aislar el registro')
+  const registration=app.slice(registrationStart,registrationEnd)
+  assert.match(registration,/registrationMetadata\(submittedChoice,authFields\.name\)/)
+  assert.match(registration,/supabase\.auth\.signUp\(/)
+  assert.doesNotMatch(registration,/auth\.updateUser|user_metadata\s*:/)
 })
 
 test('el arnés cubre idempotencia, coexistencia, denegación y estado pendiente',()=>{

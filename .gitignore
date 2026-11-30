@@ -28,3 +28,8 @@ service-account*.json
 supabase/.temp/
 
 .DS_Store
+
+/Resend Arauka-Staging API Key.txt
+/src/App_bkp.tsx
+/src/Appbkp2.tsx
+/RESTAURACION_AISLADA_ARAUKA_v0.9.5.md

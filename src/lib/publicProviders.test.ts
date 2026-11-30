@@ -3,6 +3,12 @@ import test from 'node:test'
 import {filterPublicProviders,parsePublicProviderRows,presentPublicProvider,publicProviderEmptyPresentation,publicProviderKindLabel} from './publicProviders.ts'
 import type {Portfolio,PublicProviderRpcRow,Review} from './types.ts'
 
+test('filtra categorias historicas con mayusculas y Unicode equivalente',()=>{
+  const historicalRow:PublicProviderRpcRow={user_id:'historical-provider',profile_kind:'professional',public_name:'Construccion Sur',bio:'Servicios',services:['Construccio\u0301n'],coverage:['Villarrica'],is_company_verified:false}
+  const provider=presentPublicProvider({row:historicalRow,portfolio:[],reviews:[]})
+  assert.equal(filterPublicProviders([provider],'CONSTRUCCI\u00d3N','construcci\u00f3n','').length,1)
+})
+
 const row:PublicProviderRpcRow={user_id:'provider-1',profile_kind:'business',public_name:'Taller Lago',bio:'Carpintería a medida',services:['Carpintería'],coverage:['Villarrica'],is_company_verified:false}
 const portfolio:Portfolio[]=[{id:'photo-1',pro_id:'provider-1',image_path:'provider-1/work.jpg',caption:'Mesa terminada',created_at:'2026-01-01T00:00:00Z'}]
 const reviews:Review[]=[{id:'review-1',job_id:'job-1',client_id:'client-1',pro_id:'provider-1',rating:5,comment:'Buen trabajo',created_at:'2026-01-02T00:00:00Z'}]

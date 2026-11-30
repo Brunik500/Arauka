@@ -30,7 +30,7 @@ export function resendErrorMessage():string{
   return RESEND_EMAIL_DELIVERY_ERROR
 }
 
-export type SafeAuthDiagnostic={operation:'signup'|'resend';category:'email_delivery_rate_limited'|'auth_request_rejected';status:number|null;code:string|null}
+export type SafeAuthDiagnostic={operation:'signup'|'resend'|'password-recovery-request';category:'email_delivery_rate_limited'|'auth_request_rejected';status:number|null;code:string|null}
 
 export function safeAuthDiagnostic(operation:SafeAuthDiagnostic['operation'],error:unknown):SafeAuthDiagnostic{
   const value=error&&typeof error==='object'?error as AuthErrorLike:{}

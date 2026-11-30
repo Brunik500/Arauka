@@ -2,6 +2,7 @@ import {ArrowLeft, ArrowRight, ImageOff, MapPin, MessageCircle} from 'lucide-rea
 import {useState} from 'react'
 import type {PublicProvider} from '../lib/types'
 import {publicProviderEmptyPresentation} from '../lib/publicProviders'
+import {categoryOptions} from '../lib/categories'
 import {ProviderIdentityBadge} from './ProviderIdentityBadge'
 
 const formatDate=(iso:string)=>new Intl.DateTimeFormat('es-CL',{day:'numeric',month:'short',year:'numeric'}).format(new Date(iso))
@@ -14,7 +15,7 @@ export function PublicProviderProfile({provider,imageUrl,onBack,onRequest}:Props
   return <section className="page narrow provider-profile-page">
     <button type="button" className="back" onClick={onBack}><ArrowLeft size={17}/>Volver al directorio</button>
     <article className="detail-card provider-profile">
-      <header className="provider-profile-header"><div><ProviderIdentityBadge profileKind={provider.profileKind} isCompanyVerified={provider.isCompanyVerified}/><h1>{provider.publicName}</h1><p>{provider.services.join(' · ')||'Servicios por definir'}</p></div></header>
+      <header className="provider-profile-header"><div><ProviderIdentityBadge profileKind={provider.profileKind} isCompanyVerified={provider.isCompanyVerified}/><h1>{provider.publicName}</h1><p>{categoryOptions(provider.services).map(item=>item.label).join(' · ')||'Servicios por definir'}</p></div></header>
       {provider.serviceAreas.length>0&&<div className="pills" aria-label="Zonas de atención">{provider.serviceAreas.map(area=><span className="pill" key={area}><MapPin size={13}/>{area}</span>)}</div>}
       <p className="detail-desc">{provider.description||publicProviderEmptyPresentation(provider.profileKind)}</p>
       <div className="divider"/>

@@ -20,13 +20,28 @@ test('ambos campos están ocultos inicialmente y sus controles son independiente
   assert.match(app,/onClick=\{\(\)=>setShowConfirmPassword\(value=>!value\)\}/)
   assert.match(app,/aria-label=\{showPassword\?'Ocultar contraseña':'Mostrar contraseña'\}/)
   assert.match(app,/aria-label=\{showConfirmPassword\?'Ocultar contraseña':'Mostrar contraseña'\}/)
-  assert.equal(app.match(/className="password-toggle"/g)?.length,2)
+  // El formulario de recuperacion tiene otros dos botones; no contar toda la app.
+  // Comprobar los manejadores independientes de los dos campos de registro/login.
+  assert.match(app,/onClick=\{\(\)=>setShowPassword\(value=>!value\)\}/)
+  assert.match(app,/onClick=\{\(\)=>setShowConfirmPassword\(value=>!value\)\}/)
 })
 
-test('mostrar u ocultar no modifica los valores ni envía el formulario',()=>{
-  const toggles=app.match(/<button type="button" className="password-toggle"[^>]*>/g)??[]
-  assert.equal(toggles.length,2)
-  assert.doesNotMatch(toggles.join(''),/setAuthFields|setConfirmPassword/)
+test('mostrar u ocultar usa controles no submit y no actualiza contrasenas',()=>{
+  // La expresion JSX => contiene > y no puede analizarse como HTML con [^>]*.
+  const originalHandlers=[
+    'onClick={()=>setShowPassword(value=>!value)}',
+    'onClick={()=>setShowConfirmPassword(value=>!value)}'
+  ]
+  for(const handler of originalHandlers){
+    assert.ok(app.includes(handler),`Falta ${handler}`)
+    const pos=app.indexOf(handler)
+    const buttonStart=app.lastIndexOf('<button',pos)
+    assert.ok(buttonStart>=0,'Manejador sin boton')
+    const tagPrefix=app.slice(buttonStart,pos)
+    assert.match(tagPrefix,/type="button"/)
+    assert.match(tagPrefix,/className="password-toggle"/)
+    assert.doesNotMatch(tagPrefix,/setAuthFields|setConfirmPassword/)
+  }
 })
 
 test('la validación de coincidencia ocurre antes de iniciar la solicitud remota',()=>{
@@ -40,8 +55,22 @@ test('la validación de coincidencia ocurre antes de iniciar la solicitud remota
 
 test('cambiar modo, cerrar o completar autenticación limpia confirmación y visibilidad',()=>{
   assert.match(app,/const resetAuthSecrets=\(\)=>\{setAuthFields\(fields=>\(\{\.\.\.fields,password:''\}\)\);setConfirmPassword\(''\);setShowPassword\(false\);setShowConfirmPassword\(false\)\}/)
-  assert.match(app,/const closeAuth=\(\)=>\{resetAuthSecrets\(\);setAuthOpen\(false\)/)
-  assert.match(app,/const changeAuthKind=\(kind:AuthKind\)=>\{if\(kind==='registro'\)setRegistrationChoice\(current=>registrationChoiceForMode\(mode,current\)\);setAuthKind\(kind\);setConfirmPassword\(''\);setShowPassword\(false\);setShowConfirmPassword\(false\)/)
+  // Permitir limpieza adicional del flujo de recuperación al cerrar el modal.
+  const start=app.indexOf('const closeAuth=')
+  const end=app.indexOf('const changeAuthKind=',start)
+  assert.ok(start>=0&&end>start,'Debe existir closeAuth antes de changeAuthKind')
+  const closeAuth=app.slice(start,end)
+  assert.match(closeAuth,/resetAuthSecrets\(\)/)
+  assert.match(closeAuth,/setAuthOpen\(false\)/)
+  // Admitir instrucciones extra de recuperacion sin perder el reinicio del registro.
+  const changeStart=app.indexOf('const changeAuthKind=')
+  assert.ok(changeStart>=0,'Falta changeAuthKind')
+  const changeAuth=app.slice(changeStart,changeStart+1100)
+  assert.match(changeAuth,/setAuthKind\(kind\)/)
+  assert.match(changeAuth,/setConfirmPassword\(''\)/)
+  assert.match(changeAuth,/setShowPassword\(false\)/)
+  assert.match(changeAuth,/setShowConfirmPassword\(false\)/)
+  assert.match(changeAuth,/if\(kind==='registro'\)setRegistrationChoice\(current=>registrationChoiceForMode\(mode,current\)\)/)
   assert.match(app,/setAuthOpen\(false\)\s*\n\s*resetAuthSecrets\(\)/)
   assert.doesNotMatch(app,/localStorage\.setItem\([^\n]*(password|confirmPassword|authFields)/i)
   assert.doesNotMatch(app,/sessionStorage\.setItem\([^\n]*(password|confirmPassword|authFields)/i)
